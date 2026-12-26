@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from threading import RLock
 from typing import TYPE_CHECKING, Any, Optional
 
 from ab.auth.base import Token, TokenStorage
@@ -11,6 +12,7 @@ from ab.auth.session import SessionTokenStorage
 from ab.cache import CodeResolver
 from ab.config import ABConnectSettings, load_settings
 from ab.http import HttpClient
+from ab.telemetry import ResponseHook
 
 if TYPE_CHECKING:
     from ab.api.endpoints import (
@@ -122,6 +124,7 @@ class ABConnectAPI:
         extra_headers: Optional[Any] = None,
         partner_id: Optional[int] = None,
         settings: Optional[ABConnectSettings] = None,
+        on_response: ResponseHook | None = None,
     ) -> None:
         """See class docstring. Additional keyword args:
 
@@ -141,6 +144,8 @@ class ABConnectAPI:
                 AccessKey-authenticated ``api.autoprice`` quote endpoints)
                 are callable; everything else raises
                 :class:`~ab.exceptions.AuthenticationError`.
+            on_response: Optional observer receiving a frozen RequestTelemetry
+                for each API request attempt across all three surfaces.
             extra_headers: A ``dict`` — or zero-arg callable returning a
                 ``dict`` — of headers attached to every request on all three
                 API surfaces (e.g. ``X-Correlation-ID`` / ``traceparent``).
@@ -181,27 +186,34 @@ class ABConnectAPI:
                 client_id=self._settings.client_id,
             )
 
-        # HTTP clients — one per API surface
+        # All three surfaces share one token and must serialize its rotation.
+        auth_lock = RLock()
         self._acportal = HttpClient(
             self._settings.acportal_base_url,
             self._settings,
             self._token_storage,
+            auth_lock=auth_lock,
             allow_password_fallback=self._allow_password_fallback,
             extra_headers=extra_headers,
+            on_response=on_response,
         )
         self._catalog = HttpClient(
             self._settings.catalog_base_url,
             self._settings,
             self._token_storage,
+            auth_lock=auth_lock,
             allow_password_fallback=self._allow_password_fallback,
             extra_headers=extra_headers,
+            on_response=on_response,
         )
         self._abc = HttpClient(
             self._settings.abc_base_url,
             self._settings,
             self._token_storage,
+            auth_lock=auth_lock,
             allow_password_fallback=self._allow_password_fallback,
             extra_headers=extra_headers,
+            on_response=on_response,
         )
 
         # Code resolver (uses cache service for code→UUID)

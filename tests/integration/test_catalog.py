@@ -24,3 +24,11 @@ class TestCatalogIntegration:
         if result is not None:
             assert isinstance(result, CatalogExpandedDto)
             assert_no_extra_fields(result)
+
+
+@pytest.mark.parametrize("group", ["catalog", "lots", "sellers", "platforms"])
+def test_first_streamed_page(api, group):
+    """One read per collection, independent of the total number of pages."""
+    page = next(getattr(api, group).iter_pages(page_size=1))
+    assert isinstance(page, PaginatedList)
+    assert len(page.items) <= 1

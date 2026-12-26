@@ -32,7 +32,7 @@ jobs:
           python -m pip install --upgrade pip
           # ruff pinned to match the `lint` dependency-group in pyproject.toml
           # so CI lint results are identical to local.
-          python -m pip install build pytest ruff==0.15.5
+          python -m pip install build pytest pytest-asyncio respx ruff==0.15.5
           # Docs are built in CI with -W, so a broken toctree or reference is a
           # red build rather than something noticed months later on Read the Docs.
           python -m pip install sphinx sphinx-rtd-theme myst-parser

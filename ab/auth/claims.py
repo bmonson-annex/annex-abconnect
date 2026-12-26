@@ -27,6 +27,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence
 
+from ab.exceptions import ConfigurationError
+
 logger = logging.getLogger(__name__)
 
 #: Roles whose users act across every partner rather than for one of them.
@@ -163,3 +165,28 @@ class BearerClaims:
 def is_corporate_role(roles: Optional[Sequence[str] | str]) -> bool:
     """Whether any of *roles* is a corporate role. Accepts a scalar or a list."""
     return any(str(r).casefold() in _CORPORATE_ROLES_CI for r in _as_tuple(roles))
+
+
+def resolve_partner_id(configured: int | None, claims: BearerClaims | None) -> int:
+    """Resolve the Catalog partner from the configured override and bearer claims."""
+    token_partners = claims.partner_ids if claims is not None else ()
+    if token_partners:
+        if configured is None:
+            if len(token_partners) == 1:
+                return token_partners[0]
+            raise ConfigurationError(
+                f"This login belongs to {len(token_partners)} partners. Choose one with "
+                "ABCONNECT_PARTNER_ID or ABConnectAPI(partner_id=...)."
+            )
+        if configured not in token_partners:
+            raise ConfigurationError(
+                f"partner_id {configured} is configured, but this login's token is for partner(s) "
+                f"{sorted(token_partners)}. The server acts for the token's partner."
+            )
+        return configured
+    if configured is None:
+        raise ConfigurationError(
+            "This call needs a partner and the login's token names none (corporate logins never do). "
+            "Set ABCONNECT_PARTNER_ID or pass ABConnectAPI(partner_id=...)."
+        )
+    return configured

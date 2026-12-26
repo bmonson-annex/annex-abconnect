@@ -23,6 +23,17 @@ class RequestError(ABConnectError):
         super().__init__(f"HTTP {status_code}: {message}")
 
 
+class AmbiguousMutationError(RequestError):
+    """A write may have reached the server. Reconcile before resubmitting."""
+
+    may_have_committed: bool = True
+
+    def __init__(self, method: str, path: str, status_code: int = 0) -> None:
+        self.method = method.upper()
+        self.path = path.partition("?")[0]
+        super().__init__(status_code, f"{self.method} {self.path} may have committed. Read back before retrying.")
+
+
 class JobModifiedConflictError(RequestError):
     """The job changed after the ``jobModifiedDate`` the request carried.
 

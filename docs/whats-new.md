@@ -3,6 +3,21 @@
 SDK **0.3.x** targets **ABConnect 8_01**. SDK and server version numbers are separate.
 Read the [migration guide](migration-8-01.md) before upgrading an existing integration.
 
+## 0.3.3 — Concurrent Catalog access and safer writes
+
+**Check retry handling before upgrading.** The SDK now sends writes once by
+default, including POST requests used for searches. Automatic retries apply
+to GET, HEAD and OPTIONS. Writes no longer follow redirects. If you catch
+`RequestError` and retry, handle `AmbiguousMutationError` first. Read back
+the record to check whether the operation succeeded before submitting it again.
+
+- [Retries and shared clients](transport.md) covers recovery, delegated
+  credentials, serialized refresh and configurable connection pools.
+- [Async Catalog client](async-client.md) shows how to await calls to the four
+  Catalog groups and close the HTTPX pool.
+- [Pagination and telemetry](pagination-and-telemetry.md) explains streaming
+  results and measuring individual HTTP attempts.
+
 ## 0.3.2 — Note updates that work
 
 `api.jobs.note.update` could not be called successfully: the server requires a task

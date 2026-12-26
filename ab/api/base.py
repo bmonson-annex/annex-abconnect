@@ -14,15 +14,8 @@ logger = logging.getLogger(__name__)
 _LIST_RE = re.compile(r"^List\[(\w+)]$")
 
 
-class BaseEndpoint:
-    """Base class for all endpoint groups.
-
-    Each endpoint receives its own :class:`~ab.http.HttpClient` instance
-    (per D3 — instance-level injection, not class-level).
-    """
-
-    def __init__(self, client: HttpClient) -> None:
-        self._client = client
+class EndpointCodec:
+    """Shared route validation and response parsing for both transports."""
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -90,29 +83,8 @@ class BaseEndpoint:
             )
         return response[key]
 
-    def _request(
-        self,
-        route: Route,
-        *,
-        client: Optional[HttpClient] = None,
-        log_list_wrapper_warning: bool = True,
-        **kwargs: Any,
-    ) -> Any:
-        """Dispatch a :class:`Route` through the HTTP client.
-
-        Args:
-            route: The route to dispatch.
-            client: Override the default client for this request.  Used by
-                endpoints that span multiple API surfaces (e.g. Jobs).
-            **kwargs: Forwarded to :meth:`HttpClient.request`.
-
-        Handles:
-        - request model validation (if route.request_model is set and
-          ``json`` is in kwargs)
-        - response model casting (single or ``List[Model]``)
-        """
+    def _prepare_request(self, route: Route, kwargs: dict[str, Any]) -> None:
         route.ensure_supported()
-        target = client or self._client
 
         # Validate outbound body
         if "json" in kwargs and route.request_model:
@@ -136,8 +108,8 @@ class BaseEndpoint:
         if route.response_model == "str":
             # A bare text/plain success message is the answer, not an error.
             kwargs.setdefault("text_ok", True)
-        response = target.request(route.method, route.path, **kwargs)
 
+    def _cast_response(self, route: Route, response: Any, *, log_list_wrapper_warning: bool = True) -> Any:
         # Cast response to model(s)
         if route.response_model is None:
             return response
@@ -180,20 +152,9 @@ class BaseEndpoint:
         else:
             return model_cls.model_validate(response)
 
-    def _paginated_request(self, route: Route, item_model: str, **kwargs: Any) -> Any:
-        """Dispatch a route expecting a PaginatedList response."""
+    def _cast_page(self, item_model: str, response: Any) -> Any:
         from ab.api.models.shared import PaginatedList
 
-        # Validate outbound query params (mirrors _request logic)
-        if "params" in kwargs and route.params_model:
-            model_cls = self._resolve_model(route.params_model)
-            params = kwargs["params"]
-            if hasattr(model_cls, "check"):
-                kwargs["params"] = model_cls.check(params)
-
-        if route.auth_optional:
-            kwargs.setdefault("auth_optional", True)
-        response = self._client.request(route.method, route.path, **kwargs)
         if response is None:
             return None
 
@@ -208,3 +169,51 @@ class BaseEndpoint:
             has_previous_page=response.get("hasPreviousPage", False),
             has_next_page=response.get("hasNextPage", False),
         )
+
+
+class BaseEndpoint(EndpointCodec):
+    """Base class for all endpoint groups.
+
+    Each endpoint receives its own :class:`~ab.http.HttpClient` instance
+    (per D3 — instance-level injection, not class-level).
+    """
+
+    def __init__(self, client: HttpClient) -> None:
+        self._client = client
+
+    def _request(
+        self,
+        route: Route,
+        *,
+        client: Optional[HttpClient] = None,
+        log_list_wrapper_warning: bool = True,
+        **kwargs: Any,
+    ) -> Any:
+        """Dispatch a :class:`Route` through the HTTP client.
+
+        Args:
+            route: The route to dispatch.
+            client: Override the default client for this request.  Used by
+                endpoints that span multiple API surfaces (e.g. Jobs).
+            **kwargs: Forwarded to :meth:`HttpClient.request`.
+
+        Handles:
+        - request model validation (if route.request_model is set and
+          ``json`` is in kwargs)
+        - response model casting (single or ``List[Model]``)
+        """
+        target = client or self._client
+        self._prepare_request(route, kwargs)
+        if getattr(target, "telemetry_enabled", False) is True:
+            kwargs["route_template"] = route.template
+        response = target.request(route.method, route.path, **kwargs)
+
+        return self._cast_response(route, response, log_list_wrapper_warning=log_list_wrapper_warning)
+
+    def _paginated_request(self, route: Route, item_model: str, **kwargs: Any) -> Any:
+        """Dispatch a route expecting a PaginatedList response."""
+        self._prepare_request(route, kwargs)
+        if getattr(self._client, "telemetry_enabled", False) is True:
+            kwargs["route_template"] = route.template
+        response = self._client.request(route.method, route.path, **kwargs)
+        return self._cast_page(item_model, response)

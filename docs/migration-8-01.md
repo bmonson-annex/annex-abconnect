@@ -1,5 +1,9 @@
 # Migrating to ABConnect 8_01
 
+Upgrading to 0.3.3 changes retry behavior across all APIs. Review the
+[write recovery example](transport.md) before enabling automatic resubmission
+in your application.
+
 SDK **0.3.x** targets ABConnect **8_01**. Inventory describes the goods, handling
 units describe their packing, and each job can have multiple active shipments.
 The examples below use provisioned staging credentials and operator-selected IDs.

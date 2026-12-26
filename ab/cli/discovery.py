@@ -109,6 +109,9 @@ def _extract_methods(cls: type) -> list[MethodInfo]:
         attr = getattr(cls, name, None)
         if attr is None or not callable(attr):
             continue
+        # The CLI renders a single response and cannot consume streaming helpers.
+        if inspect.isgeneratorfunction(attr):
+            continue
         # Skip inherited object methods
         if hasattr(object, name):
             continue

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from ab.api.models.shared import PaginatedList
 
 from ab.api.base import BaseEndpoint
+from ab.api.pagination import PaginationMixin
 from ab.api.route import Route
 
 _CREATE = Route("POST", "/Lot", request_model="AddLotRequest", response_model="LotDto", api_surface="catalog")
@@ -46,7 +47,7 @@ _CLIENT_ITEM_DATA_DELETE = Route(
 )
 
 
-class LotsEndpoint(BaseEndpoint):
+class LotsEndpoint(BaseEndpoint, PaginationMixin["LotDto"]):
     """Operations on lots (Catalog API)."""
 
     def create(self, *, data: AddLotRequest | dict) -> LotDto:

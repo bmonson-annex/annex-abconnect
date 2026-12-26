@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from ab.auth.memory import MemoryTokenStorage
 from ab.config import ABConnectSettings
 from ab.exceptions import AuthenticationError
 from ab.http import HttpClient
@@ -83,8 +84,7 @@ class TestGrantUsesConfiguredScopes:
             return resp
 
         monkeypatch.setattr("ab.http.requests.post", fake_post)
-        client = HttpClient.__new__(HttpClient)
-        client._settings = settings
+        client = HttpClient(settings.catalog_base_url, settings, MemoryTokenStorage())
         return client, sent
 
     def test_password_grant_sends_the_configured_scope(self, monkeypatch):

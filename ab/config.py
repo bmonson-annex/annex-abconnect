@@ -62,7 +62,10 @@ class ABConnectSettings(BaseSettings):
         ),
     )
     timeout: int = Field(default=30, description="HTTP request timeout in seconds")
-    max_attempts: int = Field(default=3, description="Max total attempts per request (1 initial + retries)")
+    max_attempts: int = Field(default=3, ge=1, description="Max total attempts per request (1 initial + retries)")
+    pool_connections: int = Field(default=16, ge=1, description="Cached origin pools per HTTP adapter")
+    pool_maxsize: int = Field(default=32, ge=1, description="Reusable connections per origin")
+    retry_non_idempotent: bool = Field(default=False, description="Allow retries of potentially unsafe requests")
 
     @model_validator(mode="after")
     def _validate_required(self) -> "ABConnectSettings":

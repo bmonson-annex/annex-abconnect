@@ -2,26 +2,33 @@
 
 Wraps :class:`requests.Session` with connection pooling, Bearer JWT
 injection, timeout enforcement, and retry with exponential backoff for
-transient errors (429, 502, 503).
+transient errors on safe methods (429, 502, 503, 504).
 """
 
 from __future__ import annotations
 
 import logging
 import time
+from threading import RLock
 from typing import Any, Callable, Dict, Mapping, Optional, Union
 from urllib.parse import urlsplit
 
 import requests
 
 from ab.auth.base import Token, TokenStorage
-from ab.auth.claims import BearerClaims
+from ab.auth.claims import BearerClaims, resolve_partner_id
 from ab.config import ABConnectSettings
-from ab.exceptions import AuthenticationError, ConfigurationError, JobModifiedConflictError, RequestError
+from ab.exceptions import (
+    AmbiguousMutationError,
+    AuthenticationError,
+    JobModifiedConflictError,
+    RequestError,
+)
+from ab.retry import AMBIGUOUS_STATUS_CODES, RETRYABLE_STATUS_CODES, SAFE_METHODS, can_retry, retry_delay
+from ab.telemetry import ResponseHook, emit_response
 
 logger = logging.getLogger(__name__)
 
-_RETRYABLE_STATUS_CODES = {429, 502, 503}
 _TOKEN_EXPIRY_BUFFER = 300  # seconds
 
 
@@ -39,16 +46,32 @@ class HttpClient:
         settings: ABConnectSettings,
         token_storage: TokenStorage,
         *,
+        on_response: ResponseHook | None = None,
+        auth_lock: RLock | None = None,
         allow_password_fallback: bool = True,
         extra_headers: Optional[Union[Dict[str, str], Callable[[], Dict[str, str]]]] = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._settings = settings
         self._token_storage = token_storage
+        self._auth_lock = auth_lock if auth_lock is not None else RLock()
         self._session = requests.Session()
+        for prefix in ("https://", "http://"):
+            self._session.mount(
+                prefix,
+                requests.adapters.HTTPAdapter(
+                    pool_connections=settings.pool_connections, pool_maxsize=settings.pool_maxsize,
+                ),
+            )
         self._allow_password_fallback = allow_password_fallback
+        self._on_response = on_response
         self._extra_headers = extra_headers
         self._claims_cache: Optional[tuple[str, BearerClaims]] = None
+
+    @property
+    def telemetry_enabled(self) -> bool:
+        """Whether to forward endpoint route templates to the observer."""
+        return self._on_response is not None
 
     @property
     def environment(self) -> str:
@@ -61,38 +84,29 @@ class HttpClient:
 
     def _ensure_token(self) -> Token:
         """Return a valid access token, authenticating or refreshing as needed."""
-        token = self._token_storage.get_token()
+        # Read storage *after* acquiring the shared lock. Even a read may
+        # require serialization (e.g. a custom database-backed store).
+        with self._auth_lock:
+            token = self._token_storage.get_token()
+            if token and not token.expired:
+                return token
+            return self._renew(token)
 
-        if token and not token.expired:
-            return token
+    def refresh(self) -> Token:
+        """Force a new token even if the stored one is still valid."""
+        with self._auth_lock:
+            return self._renew(self._token_storage.get_token())
 
-        # Try refresh first
+    def _renew(self, token: Token | None) -> Token:
+        """Rotate credentials while holding the shared auth lock."""
         if token and token.refresh_token:
             refreshed = self._refresh_token(token.refresh_token)
             if refreshed:
                 return refreshed
-
         if not self._allow_password_fallback:
             if token is not None:
                 self._token_storage.clear_token()
             raise AuthenticationError("No valid ABConnect token is available for this session")
-
-        # Fall back to password grant
-        return self._password_grant()
-
-    def refresh(self) -> Token:
-        """Force a new access token, even if the stored one is still valid.
-
-        Exchanges the stored refresh token; if there is none or the exchange
-        fails, falls back to a password grant (when this client allows it).
-        """
-        token = self._token_storage.get_token()
-        if token and token.refresh_token:
-            refreshed = self._refresh_token(token.refresh_token)
-            if refreshed:
-                return refreshed
-        if not self._allow_password_fallback:
-            raise AuthenticationError("No refresh token is available for this session")
         return self._password_grant()
 
     def _password_grant(self) -> Token:
@@ -103,21 +117,22 @@ class HttpClient:
 
     def _password_grant_with(self, *, username: str, password: str) -> Token:
         """Password grant using caller-supplied credentials."""
-        if not username or not password:
-            raise AuthenticationError("Password grant requires username and password")
-        scope = self._settings.oauth_scopes
-        data = {
-            "grant_type": "password",
-            "username": username,
-            "password": password,
-            "client_id": self._settings.client_id,
-            "client_secret": self._settings.client_secret,
-            "scope": scope,
-        }
-        resp = requests.post(self._settings.identity_url, data=data, timeout=self._settings.timeout)
-        if not resp.ok:
-            raise AuthenticationError(self._login_failure_message(username, resp, scope))
-        return self._store_token(resp.json())
+        with self._auth_lock:
+            if not username or not password:
+                raise AuthenticationError("Password grant requires username and password")
+            scope = self._settings.oauth_scopes
+            data = {
+                "grant_type": "password",
+                "username": username,
+                "password": password,
+                "client_id": self._settings.client_id,
+                "client_secret": self._settings.client_secret,
+                "scope": scope,
+            }
+            resp = requests.post(self._settings.identity_url, data=data, timeout=self._settings.timeout)
+            if not resp.ok:
+                raise AuthenticationError(self._login_failure_message(username, resp, scope))
+            return self._store_token(resp.json())
 
     def _login_failure_message(self, username: str, resp: "requests.Response", scope: str) -> str:
         """Explain a failed grant, spelling out scope rejections.
@@ -166,7 +181,7 @@ class HttpClient:
             if resp.ok:
                 return self._store_token(resp.json())
         except Exception:
-            logger.info("Refresh token failed, will attempt password grant")
+            logger.info("Refresh token failed")
         return None
 
     def _store_token(self, payload: dict) -> Token:
@@ -193,29 +208,7 @@ class HttpClient:
             ConfigurationError: No partner can be determined, or the configured
                 partner contradicts the token.
         """
-        configured = self._settings.partner_id
-        claims = self.bearer_claims()
-        token_partners = claims.partner_ids if claims is not None else ()
-        if token_partners:
-            if configured is None:
-                if len(token_partners) == 1:
-                    return token_partners[0]
-                raise ConfigurationError(
-                    f"This login belongs to {len(token_partners)} partners. Choose one with "
-                    "ABCONNECT_PARTNER_ID or ABConnectAPI(partner_id=...)."
-                )
-            if configured not in token_partners:
-                raise ConfigurationError(
-                    f"partner_id {configured} is configured, but this login's token is for partner(s) "
-                    f"{sorted(token_partners)}. The server acts for the token's partner."
-                )
-            return configured
-        if configured is None:
-            raise ConfigurationError(
-                "This call needs a partner and the login's token names none (corporate logins never do). "
-                "Set ABCONNECT_PARTNER_ID or pass ABConnectAPI(partner_id=...)."
-            )
-        return configured
+        return resolve_partner_id(self._settings.partner_id, self.bearer_claims())
 
     def bearer_claims(self) -> Optional[BearerClaims]:
         """Return the claims carried by the bearer this client would send.
@@ -229,15 +222,16 @@ class HttpClient:
         client, or storage with nothing in it and no password fallback).
         Callers must read that as *unknown*, not as any particular role.
         """
-        try:
-            token = self._ensure_token()
-        except AuthenticationError:
-            return None
-        if self._claims_cache is not None and self._claims_cache[0] == token.access_token:
-            return self._claims_cache[1]
-        claims = BearerClaims.from_token(token.access_token)
-        self._claims_cache = (token.access_token, claims)
-        return claims
+        with self._auth_lock:
+            try:
+                token = self._ensure_token()
+            except AuthenticationError:
+                return None
+            if self._claims_cache is not None and self._claims_cache[0] == token.access_token:
+                return self._claims_cache[1]
+            claims = BearerClaims.from_token(token.access_token)
+            self._claims_cache = (token.access_token, claims)
+            return claims
 
     # ------------------------------------------------------------------
     # Request helpers
@@ -256,8 +250,14 @@ class HttpClient:
         raw: bool = False,
         auth_optional: bool = False,
         text_ok: bool = False,
+        route_template: str = "<untemplated>",
+        idempotent: bool | None = None,
     ) -> Any:
         """Send an HTTP request with auth, timeout, and retry logic.
+
+        Only GET, HEAD and OPTIONS are automatically retried by default.
+        Set *idempotent* to override the retry policy for this call. Only
+        opt in if the operation is safe to repeat with a replayable body.
 
         When *auth_optional* is ``True`` and no token can be obtained, the
         request proceeds **without** an ``Authorization`` header (endpoints
@@ -292,13 +292,17 @@ class HttpClient:
         if headers:
             req_headers.update(headers)
 
-
+        method = method.upper()
+        mutation = method not in SAFE_METHODS
+        retryable = can_retry(method, idempotent, self._settings.retry_non_idempotent)
         for attempt in range(1, self._settings.max_attempts + 1):
-            logger.debug("%s %s (attempt %d)", method.upper(), url, attempt)
+            logger.debug("%s %s (attempt %d)", method, url, attempt)
 
+            started = time.perf_counter()
+            exhausted = retryable and attempt == self._settings.max_attempts
             try:
                 resp = self._session.request(
-                    method=method.upper(),
+                    method=method,
                     url=url,
                     headers=req_headers,
                     params=params,
@@ -306,16 +310,33 @@ class HttpClient:
                     data=data,
                     files=files,
                     timeout=self._settings.timeout,
+                    # requests can silently replay a body on 307/308.
+                    allow_redirects=not mutation,
                 )
             except requests.RequestException as exc:
-                if attempt < self._settings.max_attempts:
+                emit_response(self._on_response, method, route_template, 0, started, attempt, exhausted)
+                if retryable and not exhausted:
                     self._backoff(attempt)
                     continue
+                # ConnectTimeout precedes transmission. A generic connection
+                # failure can equally indicate that the response was lost.
+                if mutation and not isinstance(exc, requests.ConnectTimeout) and isinstance(
+                    exc, (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError)
+                ):
+                    raise AmbiguousMutationError(method, path) from exc
                 raise RequestError(0, str(exc)) from exc
 
-            if resp.status_code in _RETRYABLE_STATUS_CODES and attempt < self._settings.max_attempts:
-                self._backoff(attempt)
+            transient = resp.status_code in RETRYABLE_STATUS_CODES
+            emit_response(
+                self._on_response, method, route_template, resp.status_code, started, attempt, transient and exhausted,
+            )
+            if retryable and transient and not exhausted:
+                retry_after = resp.headers.get("Retry-After") if resp.status_code in (429, 503) else None
+                self._backoff(attempt, retry_after)
                 continue
+
+            if mutation and resp.status_code in AMBIGUOUS_STATUS_CODES:
+                raise AmbiguousMutationError(method, path, resp.status_code)
 
             if raw:
                 return resp
@@ -326,9 +347,9 @@ class HttpClient:
         raise RequestError(0, f"Request failed after {self._settings.max_attempts} attempts")
 
     @staticmethod
-    def _backoff(attempt: int) -> None:
-        delay = min(2 ** attempt, 30)
-        logger.info("Retrying in %ds…", delay)
+    def _backoff(attempt: int, retry_after: str | None = None) -> None:
+        delay = retry_delay(attempt, retry_after)
+        logger.info("Retrying in %.3fs…", delay)
         time.sleep(delay)
 
     @staticmethod
@@ -360,7 +381,7 @@ class HttpClient:
                 # Some server failures (an unhandled 500, for one) carry no body.
                 # Name the call so the error is not just "HTTP 500: ".
                 method = getattr(resp.request, "method", None) or "request"
-                path = urlsplit(getattr(resp, "url", "") or "").path
+                path = urlsplit(str(getattr(resp, "url", "") or "")).path
                 message = f"empty response body from {method} {path}".rstrip()
             raise RequestError(resp.status_code, message)
 

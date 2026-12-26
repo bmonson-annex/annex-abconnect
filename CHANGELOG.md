@@ -4,6 +4,23 @@ All notable changes to `annex-abconnect` are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) (pre-1.0: minor/patch
 per 0.x pragmatics). The package is imported as `ab`.
 
+## [0.3.3] - 2026-12-26
+
+### Changed
+- **Review your retry policy before upgrading.** Automatic retries now default
+  to GET, HEAD and OPTIONS. Writes no longer follow redirects automatically.
+  Catch `AmbiguousMutationError` before `RequestError` and read the resource
+  back before resubmitting a write after a lost reply or HTTP 502, 503 or 504.
+- Safe retries respect Retry-After on 429 and 503, use jittered backoff and
+  cover 504. A shared client serializes token refresh across API surfaces.
+  Configure connection reuse with `pool_connections` and `pool_maxsize`.
+
+### Added
+- `AsyncABConnectAPI` provides native async Catalog, lot, seller and platform
+  operations using HTTPX with HTTP/2 support and the existing SDK models.
+- Stream those collections with `iter_pages()` or `iter_all()`. Pass
+  `on_response` for per-attempt timing and status without headers or payloads.
+
 ## [0.3.2] - 2026-12-13
 
 Fixes the two note update routes, which did not match the server's contract

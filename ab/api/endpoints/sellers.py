@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from ab.api.models.shared import PaginatedList
 
 from ab.api.base import BaseEndpoint
+from ab.api.pagination import PaginationMixin
 from ab.api.route import Route
 
 _CREATE = Route("POST", "/Seller", request_model="AddSellerRequest", response_model="SellerDto", api_surface="catalog")
@@ -24,7 +25,7 @@ _UPDATE = Route(
 _DELETE = Route("DELETE", "/Seller/{id}", api_surface="catalog")
 
 
-class SellersEndpoint(BaseEndpoint):
+class SellersEndpoint(BaseEndpoint, PaginationMixin["SellerExpandedDto"]):
     """Operations on sellers (Catalog API)."""
 
     def create(self, *, data: AddSellerRequest | dict) -> SellerDto:

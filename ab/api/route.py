@@ -42,6 +42,14 @@ class Route:
     # Private: extracted ``{param}`` names — populated in __post_init__
     _path_params: frozenset[str] = field(default=frozenset(), repr=False, compare=False)
 
+    # Keep the original route across successive binds for low-cardinality telemetry.
+    _template: str | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def template(self) -> str:
+        """Original route path, without substitutions for path parameters."""
+        return self._template or self.path
+
     def __post_init__(self) -> None:
         # frozen=True requires object.__setattr__ for post-init mutation
         names = frozenset(re.findall(r"\{([^}]+)\}", self.path))
@@ -61,6 +69,7 @@ class Route:
         return Route(
             method=self.method,
             path=new_path,
+            _template=self.template,
             request_model=self.request_model,
             params_model=self.params_model,
             response_model=self.response_model,

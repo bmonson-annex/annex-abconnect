@@ -180,10 +180,10 @@ Tracks capture status and quality gates for all endpoint fixtures in `tests/fixt
 | /partner/{id} | GET | api.partners.get | — | Partner | FAIL | FAIL | PASS | PASS | PASS | PASS | incomplete | 008 |
 | /partner/search | POST | api.partners.search | PartnerSearchRequest | List[Partner] | FAIL | FAIL | PASS | PASS | PASS | PASS | incomplete | 008 |
 | /Seller/{id} | GET | api.sellers.get | — | SellerExpandedDto | PASS | PASS | PASS | PASS | PASS | PASS | complete | 2026-02-13, staging |
-| /Seller | GET | — | — | PaginatedList[SellerExpandedDto] | FAIL | FAIL | FAIL | PASS | PASS | PASS | incomplete | 035 — typed filter params wired; needs fixture capture from staging |
-| /Catalog | GET | — | — | PaginatedList[CatalogWithLotsDto] | FAIL | FAIL | FAIL | PASS | PASS | PASS | incomplete | 035 — typed filter params wired; needs fixture capture from staging |
+| /Seller | GET | — | — | PaginatedList[SellerExpandedDto] | FAIL | FAIL | FAIL | PASS | PASS | PASS | incomplete | 035 — typed filter params wired; needs fixture capture from staging · sync and async iterators reuse this route and its item DTO fixture |
+| /Catalog | GET | — | — | PaginatedList[CatalogWithLotsDto] | FAIL | FAIL | FAIL | PASS | PASS | PASS | incomplete | 035 — typed filter params wired; needs fixture capture from staging · sync and async iterators reuse this route and its item DTO fixture |
 | /Catalog/{id} | GET | api.catalog.get | — | CatalogWithLotsDto | PASS | PASS | PASS | PASS | PASS | PASS | complete | Needs valid catalog ID |
-| /Lot | GET | — | — | PaginatedList[LotDto] | FAIL | FAIL | FAIL | PASS | PASS | PASS | incomplete | 035 — typed filter params wired; needs fixture capture from staging |
+| /Lot | GET | — | — | PaginatedList[LotDto] | FAIL | FAIL | FAIL | PASS | PASS | PASS | incomplete | 035 — typed filter params wired; needs fixture capture from staging · sync and async iterators reuse this route and its item DTO fixture |
 | /Lot/{id} | GET | api.lots.get | — | LotDto | PASS | PASS | PASS | PASS | PASS | PASS | complete | Needs valid lot ID |
 | /Web2Lead | GET | — | — | — | PASS | PASS | PASS | PASS | PASS | PASS | complete | 2026-02-13, staging |
 | /Web2Lead/post | POST | api.web2lead.post | Web2LeadRequest | Web2LeadResponse | PASS | PASS | PASS | PASS | PASS | FAIL | incomplete | 020 |
@@ -272,7 +272,7 @@ Tracks capture status and quality gates for all endpoint fixtures in `tests/fixt
 | /Platform | POST | api.platforms.create | AddPlatformRequest | PlatformDto | PASS | PASS | PASS | PASS | PASS | FAIL | incomplete | auto-discovered |
 | /Platform/{id} | DELETE | api.platforms.delete | — | — | PASS | PASS | PASS | PASS | PASS | PASS | complete | auto-discovered |
 | /Platform/{id} | GET | api.platforms.get | — | PlatformDto | PASS | PASS | PASS | PASS | PASS | PASS | complete | auto-discovered |
-| /Platform | GET | — | — | PaginatedList[PlatformDto] | FAIL | FAIL | FAIL | PASS | FAIL | PASS | incomplete | auto-discovered |
+| /Platform | GET | — | — | PaginatedList[PlatformDto] | FAIL | FAIL | FAIL | PASS | FAIL | PASS | incomplete | auto-discovered · sync and async iterators reuse this route and its item DTO fixture |
 | /Platform/{id} | PUT | api.platforms.update | UpdatePlatformRequest | PlatformDto | PASS | PASS | PASS | PASS | PASS | FAIL | incomplete | auto-discovered |
 | /company/{companyId}/inventory | POST | api.companies.create_inventory | CommonInventoryRequest | CommonInventory | PASS | PASS | PASS | PASS | PASS | FAIL | incomplete | auto-discovered |
 | /company/{companyId}/inventory/{id} | DELETE | api.companies.delete_inventory | — | — | PASS | PASS | PASS | PASS | PASS | PASS | complete | auto-discovered |

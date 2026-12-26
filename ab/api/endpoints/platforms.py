@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from ab.api.models.shared import PaginatedList
 
 from ab.api.base import BaseEndpoint
+from ab.api.pagination import PaginationMixin
 from ab.api.route import Route
 
 _CREATE = Route(
@@ -27,7 +28,7 @@ _UPDATE = Route(
 _DELETE = Route("DELETE", "/Platform/{id}", api_surface="catalog")
 
 
-class PlatformsEndpoint(BaseEndpoint):
+class PlatformsEndpoint(BaseEndpoint, PaginationMixin["PlatformDto"]):
     """Operations on platforms (Catalog API).
 
     Platforms are the external marketplaces a catalog or lot is published

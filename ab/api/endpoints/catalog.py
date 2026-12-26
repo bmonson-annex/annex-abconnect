@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ab.api.models.shared import PaginatedList
 
 from ab.api.base import BaseEndpoint
+from ab.api.pagination import PaginationMixin
 from ab.api.route import Route
 
 # Routes — Catalog API surface
@@ -42,7 +43,7 @@ _BULK_UPSERT = Route(
 )
 
 
-class CatalogEndpoint(BaseEndpoint):
+class CatalogEndpoint(BaseEndpoint, PaginationMixin["CatalogWithLotsDto"]):
     """Operations on catalogs (Catalog API)."""
 
     def create(self, *, data: AddCatalogRequest | dict) -> CatalogExpandedDto:
